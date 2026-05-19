@@ -83,42 +83,109 @@
 
 ## 🗺️ ২. Big-Picture Patient Journey
 
+### Pre-Flow 0: Master Data Setup (one-time, by Admin)
+
+ভর্তি শুরু করার **আগে** Admin এই master data set করেন। এগুলো না থাকলে কোনো flow চালু হবে না।
+
+```
+Day -∞ (hospital setup):
+  /PAMS/BedDefinition         → 28+ beds, each row: Bed#101, ICU, 9000/day, BedStatus=Vacant
+    ↓ feeds: Ward dropdown, Bed picker, Discharge bed-fee, Cost Estimation
+  /PAMS/AdmissionType         → Elective/Emergency/Day-care/Transfer/Newborn
+    ↓ feeds: AdmissionRequest form dropdown
+  /PAMS/NursingCarePlan       → Diagnosis-wise care templates (Post-op CABG, Stroke etc.)
+    ↓ feeds: Auto-attach on admission, ActiveAdmission card
+  /PAMS/ReferralHospital      → External hospitals list (Square, United, Apollo...)
+    ↓ feeds: Transfer-In source dropdown, CurrentInpatients Refer modal
+  /PAMS/RiskPredictor         → Morse/Caprini/Braden scoring rules
+    ↓ feeds: PreAdmissionWorkup risk scoring, auto-trigger care plan
+  /PAMS/Drug                  → Inpatient drug catalogue (stub)
+    ↓ feeds: PCARE/Prescription drug-search
+  /PAMS/Sterilization         → Sterilization kit definitions
+    ↓ feeds: OT prep audit
+```
+
+> **প্রতিটা master একবার seed হলে সব downstream flow-এ data পায়।** `/PAMS/SeedPams` → "Seed Everything" এক click-এ সব master + sample admissions তৈরি করে।
+
+---
+
 ### Flow A: OPD → Planned Admission → Discharge (full happy path)
 
 ```
-Day 0:
+Day -2 (request):
   /PAMS/PatientAdmissionRequest (Source=DoctorReferral, by OPD doctor)
+    ↓ uses MASTER: AdmissionType dropdown (Elective/Emergency/etc.)
+    ↓ uses MASTER: Doctor + Department from RBAC/HRM
     ↓ status=Pending
+    ↓ row lands on /PAMS/PlannedAdmissions inbox
+
+Day -1 (pre-admission prep):
   /PAMS/PreAdmissionWorkup (investigations + clearance docs)
+    ↓ Journey-aware lab suggestions (PrePlanned = 7 labs)
+    ↓ Each "Order & Bill" → PatientInvestigation + PatientChargeLine
+    ↓ uses MASTER: MedicalService.ServiceFee for charge price
     ↓ all cleared
+  /PAMS/RiskPredictor (optional — high-risk patient)
+    ↓ uses MASTER: RiskPredictor scoring rules
+    ↓ uses MASTER: NursingCarePlan (auto-attach if score High)
+  /PAMS/PatientCostEstimation (build itemized estimate)
+    ↓ uses MASTER: BedDefinition.DailyCharge × expected LOS
+    ↓ uses MASTER: MedicalService.ServiceFee (lab, OT, drug)
+    ↓ Total = ৳57,500 (sample)
+    ↓ Print PDF → family / insurance pre-auth
   /PAMS/FinancialClearance (deposit captured)
+    ↓ Estimate from PatientCostEstimation auto-fills
+    ↓ Insurance split + payment mode (Cash/Card/bKash/Bank)
     ↓ status=Cleared
+
+Day 0 (admit):
   /PAMS/PlannedAdmissions (Accept) ──→ PatientAdmission created (Journey=DoctorReferral)
-    ↓ redirects to AdmissionChecklist
+    ↓ Booking Officer's job ends here; toast shows "Open Checklist" link
+    ↓ handoff to Admission Officer + Ward Nurse (2 separate roles)
 
-Day 1 (admit):
-  /PAMS/AdmissionChecklist (bed picker → assign + checklist clear)
-    ↓ Bed allocated
-  /PAMS/RegisterPatient (identity verify + wristband print)
-    ↓
+  /PAMS/AdmissionChecklist (Step 1 — Admission Officer) ⭐ 2026-05-15
+    ↓ Officer picks Ward (uses MASTER: BedDefinition.ServiceCenter distinct)
+    ↓ "Reserve Ward" → BedAllocation row (ReservedWard='General Ward', BedDefinitionId=null)
+    ↓ "Ward Assigned" task auto-tick
+    ↓ Patient sent towards ward
+
+  [BRANCH: No bed available in reserved ward]
+    ↓ Bed picker dropdown empty
+    ↓ /PAMS/WaitingList ─ row added (RequiredBedClass=General, ClinicalPriority=Routine)
+    ↓ When bed frees on /WBM/BedMap → auto-promote engine alerts coordinator
+    ↓ Coordinator returns to AdmissionChecklist → State B → picks bed
+
+  /PAMS/AdmissionChecklist (Step 2 — Ward Nurse) ⭐ 2026-05-15
+    ↓ Nurse sees bed dropdown filtered to reserved ward only
+    ↓ uses MASTER: BedDefinition (this ward + Vacant + no open allocation)
+    ↓ "Assign Bed" → same BedAllocation row UPDATE (BedDefinitionId set, Status=Active)
+    ↓ "Bed Assigned" task auto-tick
+    ↓ Manual ticks: Patient Arrived, Documents, Clinical, Financial, Orders, Meds, Diet
+
+  /PAMS/RegisterPatient (identity verify + wristband print 3-copy)
+    ↓ uses MASTER: existing Patient record (search) OR new via ACARE
   /PAMS/PatientOrientation (11-topic patient orientation)
-    ↓ Patient now in ward
+    ↓ Patient now in ward — clinical care begins
 
-Days 2-5 (active stay):
+Days 1-5 (active stay):
   /PAMS/ActiveAdmission (live dashboard for the admission)
     ↓ uses:
-    /PAMS/AdmissionVitals (Q4h nursing rounds)
-    /PAMS/DoctorRound (duty 2x + consultant 1x)
-    /PAMS/AdmissionLabOrder (when needed)
+    /PAMS/AdmissionVitals (Q4h nursing rounds — Q1h if ICU)
+    /PAMS/DoctorRound (Duty 2x/day + Consultant 1x/day)
+    /PAMS/AdmissionLabOrder (when needed; uses MASTER: MedicalService catalogue)
     /PAMS/Consultations (when specialist opinion needed)
-    /PCARE/Prescription (with admissionId — for IPD meds)
-    MedicineAdministration card (nurse marks Given/Skip)
+    /PCARE/Prescription (with admissionId — for IPD meds; uses MASTER: Drug)
+    MedicineAdministration card (nurse marks Given/Skip per dose)
+    /PAMS/NursingCarePlan (assigned plan visible — uses MASTER)
 
 Day 6 (discharge):
   /PAMS/CurrentInpatients → Discharge action
-    ↓ Bed-fee ChargeLine auto-generated (days × DailyCharge)
-    ↓ /ACARE/Invoice/Admission opens
+    ↓ Days × BedDefinition.DailyCharge = Bed-fee ChargeLine auto-generated
+    ↓ All ChargeLines aggregated (Bed + Lab + Drug + Procedure + Service)
+    ↓ /ACARE/Invoice/Admission opens — Deposit subtracted
     ↓ Patient pays balance, bed vacates
+    ↓ BedDefinition.BedStatus flips to Dirty → HK → Cleaned → Vacant
+    ↓ /PAMS/WaitingList auto-promote engine triggers (if anyone waiting)
 ```
 
 ### Flow B: ED → Emergency Admit → ICU
@@ -127,7 +194,7 @@ Day 6 (discharge):
 ED arrives → ED doctor stabilises → /PAMS/EmergencyAdmissions (Accept emergency)
   ↓ Journey=Emergency
 PatientAdmission (Status=Admitted)
-  ↓ AdmissionChecklist (bed picker shows ICU only)
+  ↓ Ward Nurse opens AdmissionChecklist (bed picker shows ICU only)
   ↓ Bed allocated to ICU
   ↓ Same active stay flow as A, but vitals Q1h instead of Q4h
 ```
@@ -138,9 +205,148 @@ PatientAdmission (Status=Admitted)
 Patient walks in → Reception → /PAMS/RegisterPatient
   ↓ /PAMS/PatientAdmissionRequest (Source=Direct)
   ↓ /PAMS/PlannedAdmissions (Accept) — Journey=Direct
-  ↓ AdmissionChecklist → bed → orientation
+  ↓ Officer reserves ward → Nurse assigns bed → orientation
   ↓ Same-day discharge → BedFee=1 day × DailyCharge
 ```
+
+---
+
+### Flow D: Waiting List (bed unavailable → auto-promote)
+
+```
+Day 0 (Officer reserves ward):
+  /PAMS/AdmissionChecklist (Officer State A) → Ward = ICU → "Reserve Ward"
+    ↓ Nurse opens State B → Bed dropdown EMPTY (all ICU beds occupied)
+    ↓ Toast: "No vacant beds in ICU right now"
+
+  /PAMS/WaitingList → "+ Add"
+    ↓ Link PatientAdmissionRequest
+    ↓ RequiredBedClass = ICU
+    ↓ ClinicalPriority = Routine | Urgent | Stat
+    ↓ CompanionNeeded = Yes/No
+    ↓ JoinedAt = now, Status = "Waiting"
+
+Day 0-N (queue runs):
+  /WBM/BedMap shows existing ICU bed → Discharge fires
+    ↓ BedDefinition.BedStatus → "Dirty" → HK cleans → "Vacant"
+    ↓ Auto-promote engine scans /PAMS/WaitingList
+    ↓ Picks highest ClinicalPriority + earliest JoinedAt match
+    ↓ Notifies Bed Manager (toast / system alert)
+
+Day N (promotion):
+  Bed Manager → /PAMS/WaitingList → row → "Promote"
+    ↓ Bed reserved 30 min (TTL) awaiting patient
+    ↓ Coordinator returns to /PAMS/AdmissionChecklist
+    ↓ State B → freshly vacant ICU bed visible → "Assign Bed"
+    ↓ Patient moves in; WaitingListEntry.Status → "Allocated"
+
+If TTL expires without patient arrival:
+  ↓ Reservation auto-released
+  ↓ Next queue member promoted
+  ↓ Original entry stays "Waiting" OR moves to next position
+```
+
+> **Data sources:** `WaitingListEntry` (pams_waiting_list_entries) + `BedDefinition` availability + `BedAllocation` open rows. KPI tile on `/PAMS/PamsDashboard` "Waiting List" → count of Status="Waiting" rows.
+
+---
+
+### Flow F: Doctor-Ordered Tests at Request Time ⭐ 2026-05-15
+
+**Why:** Doctor OPD-তে রোগী দেখেই বুঝে কোন test দরকার। Request form-এ tests select করলে পরে nurse-এর জন্য sub-set ready থাকে।
+
+```
+Day -3 (OPD doctor decides):
+  /PAMS/PatientAdmissionRequest/Add
+    ↓ existing fields filled (patient, doctor, dept, source, etc.)
+    ↓ NEW: "Required Tests" multi-select picker
+       Source: LabTest catalogue (LIS)
+       Select: CBC + LFT + ECG + Chest X-Ray (example pre-op set)
+    ↓ "Save"
+       → pams_admission_requests row created (PipelineStatus=Pending)
+       → pams_admission_request_tests rows (one per selected test) ⭐ NEW TABLE
+    ↓ Toast: "Admission Request added with 4 test(s) ordered"
+
+Day -2 (Booking Officer accepts):
+  /PAMS/PlannedAdmissions → "Accept"
+    ↓ PatientAdmission row created
+    ↓ NEW: each AdmissionRequestTest row → PatientInvestigation row
+       (PatientId set, AdmissionId set, LabTestId carried, Status='Ordered')
+    ↓ Toast: "Request accepted — admission created"
+
+Day -1 (Nurse enters results):
+  /PAMS/PreAdmissionWorkup?admissionId=<g>
+    ↓ "Doctor-Ordered Tests (from Admission Request)" panel appears
+    ↓ Per row: Test name | Result input | Comment input | OK button
+    ↓ Empty Result = "Normal" (auto)
+    ↓ "OK" click → PatientInvestigation.Status='ResultReady'
+                  + InvestigationHistory = "Result: ... | Comment: ..."
+    ↓ All tests result-ready → Workup stage clears
+```
+
+> **Data tables involved:**
+> - `pams_admission_requests` — request header
+> - `pams_admission_request_tests` ⭐ NEW — link to LabTest
+> - `pcare_patient_investigations` — materialized at Accept time with AdmissionId
+> - `lis_lab_tests` — clinical test catalogue (name, code)
+
+---
+
+### Flow E: PatientCostEstimation Lifecycle ⭐ 2026-05-15 (estimate → invoice, 2-mode)
+
+**Why 2-mode:** OPD walk-in family একদম inquiry করে — "অপারেশন-এ কত লাগবে?" — তখন save দরকার নাই। কিন্তু patient accept করলে estimate save করে invoice-এর সাথে link হতে হবে।
+
+```
+─ MODE A — INQUIRY (Walk-in / OPD, no save) ──────────────────────
+/PAMS/PatientCostEstimation/Add  (no admissionId)
+  ↓ Form opens blank — "Source: Walk-in inquiry"
+  ↓ Operator fills:
+     • Bed (from BedDefinition dropdown — ICU/General Ward 1500-9000/day)
+     • Expected Days
+     • Doctor Fee (manual input — number)
+     • Tests (multi-select; LabTest + MedicalService.ServiceFee)
+     • Other Charges (manual + note)
+  ↓ Click "Calculate (inquiry only — no save)"
+  ↓ Page reloads with Cost Breakdown card:
+       Bed × Days | Doctor fee | Lab tests (each row) | Other | GRAND TOTAL
+  ↓ Toast: "Estimate calculated — Total ৳X. Not saved."
+  ↓ Family decides — leave / come back later. ❌ Nothing in DB.
+
+─ MODE B — SAVE & LINK (Patient accepted) ────────────────────────
+/PAMS/PatientCostEstimation/Add?admissionId=<g>
+  OR  /PAMS/PatientCostEstimation/Add?requestId=<g>
+  ↓ Form opens prefilled:
+     • Patient name shown
+     • If requestId provided → doctor-ordered tests pre-selected
+       (from pams_admission_request_tests link table)
+  ↓ Operator adjusts fields, clicks "Save & Link to Invoice"
+  ↓ Writes:
+     → PatientCostEstimation row (TotalCost, PatientAdmissionId)
+     → PatientChargeLine row × N (Bed + Service + Lab × tests + Other)
+       all linked to admission + estimate ID
+  ↓ Redirect → /PAMS/PatientCostEstimation Index
+  ↓ Toast: "Estimate saved — ৳X linked to admission invoice."
+  ↓ Now visible in ACARE.Invoice/Admission aggregation
+
+─ INVOICE INTEGRATION ─────────────────────────────────────────────
+/ACARE/Invoice/Admission?admissionId=<g>
+  ↓ SELECT * FROM pams_patient_charge_lines
+      WHERE PatientAdmissionId = @id
+        AND IsDeleted = 0
+      GROUP BY ChargeType
+  ↓ Estimate lines appear alongside actual charges
+  ↓ Discharge bed-fee adds to same table → final balance computed
+```
+
+> **Data sources at a glance:**
+> - **Bed price:** `BedDefinition.DailyCharge` (master, by ServiceCenter)
+> - **Test price:** `MedicalService.ServiceFee` joined by `LabTestId`
+> - **Doctor fee:** Manual input (no master)
+> - **Other:** Manual input + free-text note
+> - **Save target:** `pams_patient_cost_estimations` (header) + `pams_patient_charge_lines` (per-item) — both linked to `PatientAdmissionId` for invoice rollup
+
+> **Save guard:** Save button is **disabled** if no `admissionId` in the URL — that protects against accidentally writing estimates for non-admitted patients. Walk-in inquiry → only "Calculate" button visible.
+
+> **Why this matters:** Estimate-vs-Actual variance is a quality KPI. Big positive variance (actual > estimate) → family complaint risk. The new save path makes both sides queryable from one table.
 
 ---
 
@@ -222,7 +428,8 @@ Patient walks in → Reception → /PAMS/RegisterPatient
    - Advance Amount (deposit collected at counter)
    - Remarks (clinical reason for admission)
    - Save
-4. Status = Pending → goes to Planned or Emergency queue based on Source
+4. Save click করলে শুধু `pams_admission_requests` table-এ row create হবে (Status=Pending) — **কোনো auto-redirect নেই**, same page-এ inbox list update হবে
+5. পরবর্তী action নিতে হলে user manually `/PAMS/PlannedAdmissions` (বা Emergency হলে `/PAMS/EmergencyAdmissions`) page-এ যাবেন
 
 **Data save:** `pams_admission_requests` table (`PipelineStatus=Pending`)
 **Related:** /PAMS/PlannedAdmissions, /PAMS/EmergencyAdmissions
@@ -237,14 +444,16 @@ Patient walks in → Reception → /PAMS/RegisterPatient
 
 **Step-by-step:**
 1. `/PAMS/PlannedAdmissions` খুলুন
-2. Week-grid দেখা যাবে — current week-এর সব scheduled admissions, department-wise
-3. Capacity over-run থাকলে red flag (e.g., "Ward A — 5/4 booked!")
-4. Patient row → **"Accept"** click
-5. System auto-creates PatientAdmission (Journey=PrePlanned, Status=Admitted)
-6. Auto-redirect → `/PAMS/AdmissionChecklist?admissionId=<new-guid>`
+2. এই page-এ `/PAMS/PatientAdmissionRequest` থেকে saved সব pending planned/elective requests-এর list দেখা যাবে (Source=Direct/OPD/Elective/Day-care/External, Status=Pending)
+3. Week-grid view-এ current week-এর scheduled admissions department-wise দেখা যাবে
+4. Capacity over-run থাকলে red flag (e.g., "Ward A — 5/4 booked!")
+5. **Per-row actions:**
+   - **"Accept"** → system auto-creates PatientAdmission (Journey=PrePlanned, Status=Admitted), request status flip to Accepted. Booking Officer list-এই থাকেন; success toast-এ **"Open Checklist"** link দেখানো হয় যাতে দরকার হলে manual jump করা যায়। **Auto-redirect ইচ্ছাকৃতভাবে নাই** — Checklist Ward Nurse / Admission Desk-এর কাজ, আলাদা role।
+   - **"Reject"** → request status flip to Rejected (reason capture), no admission created
+6. একজন request creator (Reception) শুধু save করেন; এই page-এ Admission Officer/Booking Officer review করে action নেন; পরবর্তীতে Ward Nurse Checklist clear করেন — তিনটি দায়িত্ব আলাদা
 
-**Data save:** New PatientAdmission row + request status flip to Accepted
-**Related:** /PAMS/PatientAdmissionRequest, /PAMS/AdmissionChecklist
+**Data save:** New PatientAdmission row + request status flip to Accepted/Rejected
+**Related:** /PAMS/PatientAdmissionRequest (source of pending requests), /PAMS/AdmissionChecklist (post-Accept)
 
 ---
 
@@ -260,7 +469,7 @@ Patient walks in → Reception → /PAMS/RegisterPatient
 3. **ED hold time spike** = bottleneck flag (Code Stretch trigger)
 4. Patient row → **"Accept"** click
 5. Auto-creates PatientAdmission (Journey=Emergency, ED-handoff flag set)
-6. Auto-redirect → AdmissionChecklist with ICU-preferred bed list
+6. ED Coordinator queue-এই থাকেন; success toast-এ **"Open Checklist"** link থাকে। Ward Nurse / ICU staff তখন Checklist খুলে ICU bed allocate করেন — handoff manual, role আলাদা।
 
 **Data save:** PatientAdmission + ED handoff audit row
 **Related:** EMERG module (upstream), /PAMS/AdmissionChecklist
@@ -518,53 +727,83 @@ Patient walks in → Reception → /PAMS/RegisterPatient
 
 ---
 
-#### Page 16: `/PAMS/DoctorRound` ⭐ NEW — Doctor Round
+#### Page 16: `/PAMS/DoctorRound` ⭐ NEW — Doctor Round (+ Prescribe Medicines)
 
 **কারা:** Duty Doctor (2x/day), Consultant (1x/day)
 **কখন:** Standard round time (7 AM Duty, 11 AM Consultant, 8 PM Duty) OR ad-hoc
-**Scenario:** Dr. Hasina morning duty round; Dr. Mahbub 11 AM consultant round।
+**Scenario:** Dr. Hasina morning duty round-এ Karim-কে দেখে clinical note লিখলেন + Napa + Ceftriaxone prescribe করলেন।
 
 **Step-by-step:**
 1. `/PAMS/DoctorRound?admissionId=<karim>` খুলুন
-2. **2-column layout:**
+2. **Top: "Medicines" card** ⭐ added 2026-05-17 — PCARE PatientChart-এর exact same UI:
+   - **QUICK ADD bar (সবুজ):** Previously-prescribed medicines (auto, last 5) OR fallback chips (Napa 500 mg, Paracetamol)
+   - **Medicine table:** প্রতি row-এ:
+     - **Medicine** — Select2 search (min 2 chars), `/PCARE/Prescription/GetMedicines` endpoint থেকে — same medicine catalog hits OPD + IPD
+     - **Frequency** — free text input + preset chips (1-0-0, 0-1-0, 0-0-1, 1-0-1, 1-1-1, QID, SOS, HS)
+     - **Timing** — free text + chips (Before Meal, After Meal, Before Bedtime, Morning, Evening, Twice Daily, Three Times Daily)
+     - **Duration** — number + unit (Days/Weeks/Months/Years) + chips (1, 3, 5, 7, 14, 21)
+     - **Remove (লাল ×)** — row delete
+   - **+ Add medicine row** (dashed pill button)
+   - Last row-এ medicine pick করলে auto-new row append হয়
+   - **Treatment note** — collapsible textarea (e.g. "Take after meals, stop if rash")
+   - **Save Medicines** → atomic write
+3. **Below: Round form + history (existing 2-column):**
    - **Left: "Add Today's Round" form:**
      - **RoundType** dropdown: Duty / Consultant
      - **RoundDateTime** — auto-now, edit possible
      - **Findings** — physical exam result
      - **Progress Note** — overall patient status
      - **Next Plan** — পরবর্তী step
-   - **Right: Timeline (latest-first):**
-     - সব previous rounds with findings + plan
-     - Last 5 vitals beside it
-3. Form submit → new round entry, timeline auto-refresh
+   - **Right: Timeline (latest-first):** সব previous rounds + last 5 vitals
+4. Form submit → new round entry, timeline auto-refresh
 
-**Data save:** `pams_doctor_rounds`
-**Use case:** Continuity of care — next doctor (duty/consultant) আগের findings + plan দেখে decide করেন
-**Related:** /PAMS/ActiveAdmission ("Doctor Round" button), /PAMS/AdmissionVitals (read-only side)
+**Medicines Save flow (atomic):**
+- Empty rows (no medicine name) auto-dropped
+- New `Prescription` row created with `AdmissionId` set + doctor's `Remarks` = treatment note
+- Each medicine row → `PatientMedicine` (Dosage = Frequency, DosageComment = Timing, Duration + DurationUnit) with `PrescriptionId` FK
+- Single `IPatientMedicineService.AddRangeAsync` call — bulk insert
+- Redirects back to DoctorRound; success notify "Medicines saved. They are now visible on Medicine Administration."
+
+**Data save:** `pams_doctor_rounds` + `pcare_prescriptions` (AdmissionId=set) + `pcare_patient_medicines`
+**Use case:** Doctor round + inpatient prescribing same page-এ — no need to navigate to PCARE PatientChart for IPD medicines
+**Related:** /PAMS/ActiveAdmission ("Doctor Round" button), /PAMS/MedicineAdministration (nurse-side dose recording reads these medicines), /PAMS/AdmissionVitals (read-only side)
 
 ---
 
-#### Page 17: `/PAMS/MedicineAdministration` ⭐ NEW — Medicine Administration
+#### Page 17: `/PAMS/MedicineAdministration` ⭐ Reworked 2026-05-17 — Ward-based Medicine Administration
 
-**কারা:** Ward Nurse (every dose)
-**কখন:** Per medicine schedule (8 AM, 12 PM, 6 PM, 10 PM, etc.)
-**Scenario:** Salma 8 AM medication round — cart নিয়ে প্রতিটা bed-এ।
+**কারা:** Ward Nurse (medication pass) — recording; Nurse-in-charge / Pharmacy auditor — review
+**কখন:** Per medicine schedule (8 AM, 12 PM, 6 PM, 10 PM, etc.); any time for audit
+**Scenario:** Salma 8 AM medication round — cart নিয়ে প্রথমে Ward-3A select করল, ward-এর সব patient + bed + doctor's prescribed medicines একসাথে list-এ দেখল, প্রতিটা medicine-এ inline Given/Skip ক্লিক করল।
 
-**Step-by-step:**
-1. Standalone view নেই — UI surfaces inside `/PAMS/ActiveAdmission?admissionId=<karim>` "Inpatient Medications" card
-2. প্রতিটা prescribed medicine row-এ ২টা button:
-   - **Given (green):** modal খুলবে — Actual Dose ("500 mg"), Route ("Oral") → submit
-   - **Skip (orange):** modal — Skip reason ("Patient nauseous") → submit
-3. Submit করলে dose log entry তৈরি
-4. Last action প্রতিটা row-এর নিচে দেখাবে:
-   - *"Last given: 13-May 10:30 by Nurse X"*
-   - *"Skipped 13-May 06:00 — vomited"*
+**Page layout (ward-based):**
 
-**Data save:** `pams_medicine_administrations`
-- `SkippedReason` set হলে → skip entry
-- `SkippedReason` null → given dose entry
+1. **Top card — Ward picker:** Distinct WardNo pills (indigo highlighted when selected) with patient count badge:
+   - `[All Wards 12]` `[3A 4]` `[3B 5]` `[ICU 2]` `[(Unassigned) 1]`
+   - "All Wards" pill = সব active patient একসাথে
+   - Click → URL `/PAMS/MedicineAdministration?ward=<X>` — page refresh, table-এ that ward only
+2. **Bottom card — Patient table:** Ordered by Bed# ascending. প্রতি row:
+   - **Bed:** Green pill with `BedNo` + ward label below
+   - **Patient:** Name + `MR#` + `Admit#` + "Open Admission" link
+   - **Doctor's Medicines (inline mini-table):** Medicine | Frequency | Timing | Duration | Status badges | Record Dose
+3. **প্রতি medicine row-এ Record Dose column-এ ২টা button:**
+   - **Given (green):** Direct submit — Actual Dose auto-filled from `m.Dosage`, no modal — fast workflow for routine doses
+   - **Skip (orange):** Modal opens — Skip reason required ("Patient refused / NPO / vomiting") → Save
+4. **Status badges** per medicine: `1 given` (green), `1 skipped` (orange), or `pending` (grey) — today-only count
+5. **returnUrl round-trip:** Both buttons submit `returnUrl=/PAMS/MedicineAdministration?ward=<X>` — nurse stays on the same ward view after each click
+
+**Empty states:**
+- Medicines column empty → "No medicines yet. Prescribe now" link → /PAMS/DoctorRound?admissionId=<id>
+- Ward empty → "No active patients in ward <X>" message
+
+**Data flow:**
+- Reads from `pcare_prescriptions` (AdmissionId=set) + `pcare_patient_medicines` via `IMedicineAdministrationService.GetInpatientMedicinesAsync(admissionId)`
+- Writes to `pams_medicine_administrations` per Given/Skip click — `SkippedReason` set → skip; null → given
+
+**Old admission-detail mode:** Removed — single ward-based UI now covers both per-patient + per-ward use cases. Drilling into one admission still possible via "Open Admission" link (→ /PAMS/ActiveAdmission).
+
 **Audit trail:** "5 Rights of Medication Administration" compliance — right patient, drug, dose, route, time
-**Related:** /PCARE/Prescription (source of medicine list), /PAMS/ActiveAdmission (UI host)
+**Related:** /PAMS/DoctorRound (Medicines card — source of prescriptions), /PAMS/ActiveAdmission (full admission detail)
 
 ---
 
@@ -578,11 +817,22 @@ Patient walks in → Reception → /PAMS/RegisterPatient
 1. `/PAMS/AdmissionLabOrder/Add?admissionId=<karim>&patientId=<karim-pid>` খুলুন
 2. **Available Labs catalogue:** MedicalService rows where `LabTestId` set + `IsBillable=true`, price visible
 3. Existing orders for this admission shown
-4. Lab(s) tick → **"Order & Bill"** click
-5. Per selected lab → atomic write:
+4. Sample collection mode dropdown — Ward Collection / Patient Visits Department
+5. Lab(s) tick → ৩টা button:
+   - **Save (green):** atomic write per selected lab → returns to ActiveAdmission
+   - **Print (blue):** new tab-এ `/PAMS/AdmissionLabOrder/Print?admissionId=<id>` — printable lab-order slip (top-right Admission ID QR code), auto-print dialog
+   - **Back to Admission (grey)**
+6. Save করলে per lab → atomic write:
    - PatientChargeLine (ChargeType="Lab", UnitPrice from ServiceFee)
    - PatientInvestigation (AdmissionId set)
-6. Lab list updates with new orders
+7. Lab list updates with new orders
+
+**Print slip layout (updated 2026-05-17):**
+- Hospital header + single QR code (admission GUID encoded) top-right
+- Lab Order No: `LAB-<AdmissionNo>` + Admission# + Date
+- Patient block (Name, Age/Sex, Contact, MR#, Bed, Referring Doctor)
+- Test table — S.No / Test / Ordered On / Price
+- Room 105 callout + Doctor signature block — modelled on PCARE LabPrint
 
 **Data save:** `pams_patient_charge_lines` + `pcare_patient_investigations`
 **Why PAMS-side (not LIS):** LIS LabOrder/Add crashed on dynamic anon types; user banned LIS edits, so PAMS owns this path
@@ -837,8 +1087,8 @@ Patient walks in → Reception → /PAMS/RegisterPatient
 
 | Time | Page | Action |
 |------|------|--------|
-| 09:00 | `/PAMS/PlannedAdmissions` | "Accept" → auto-redirect to checklist |
-| 09:01 | `/PAMS/AdmissionChecklist` | Bed Allocation card: Room A-102, Bed 3 → "Assign Bed" ⭐ |
+| 09:00 | `/PAMS/PlannedAdmissions` | "Accept" → stay on list, hand off to Ward Nurse via "Open Checklist" toast |
+| 09:01 | `/PAMS/AdmissionChecklist` | Ward Nurse opens — Bed Allocation card: Room A-102, Bed 3 → "Assign Bed" ⭐ |
 | 09:03 | Same page | Stage tasks "Done" mark — Patient Arrived, Documents Verified, Clinical Cleared |
 | 09:08 | `/PAMS/PatientOrientation` | 11-topic checklist → "Mark Complete" |
 | 09:12 | `/PAMS/ActiveAdmission` | Patient ready for clinical care |
@@ -861,9 +1111,10 @@ Patient walks in → Reception → /PAMS/RegisterPatient
 |------|------|--------|
 | 07:00 | `/PAMS/ActiveAdmission` | Patient roster live status |
 | 07:02 | Click "Doctor Round" | `/PAMS/DoctorRound` opens |
-| 07:03 | Right column | Read last night's consultant round + vitals trend |
-| 07:05 | Left form | RoundType=Duty, Findings, ProgressNote, NextPlan → Submit |
-| 07:08 | Next patient → repeat |
+| 07:03 | Round history column | Read last night's consultant round + vitals trend |
+| 07:05 | Medicines card top | QUICK ADD chip "Napa 500 mg" → row appears, Frequency=1-0-1, Timing=After Meal, Duration=3 Days → Save Medicines |
+| 07:07 | Round form below | RoundType=Duty, Findings, ProgressNote, NextPlan → Submit |
+| 07:10 | Next patient → repeat |
 
 ---
 
@@ -871,10 +1122,10 @@ Patient walks in → Reception → /PAMS/RegisterPatient
 
 | Time | Page | Action |
 |------|------|--------|
-| 11:00 | `/PAMS/DoctorRound` | Right column: overnight Duty + morning Duty rounds + last 5 vitals |
-| 11:03 | Left form | RoundType=Consultant, full plan revision → Submit |
-| 11:05 | `/PAMS/AdmissionLabOrder/Add` | Order CBC, Lipid → "Order & Bill" |
-| 11:08 | `/PCARE/Prescription/Add` | Update medicines (AdmissionId persists) |
+| 11:00 | `/PAMS/DoctorRound` | Round history: overnight Duty + morning Duty rounds + last 5 vitals |
+| 11:03 | Medicines card | Revise regimen — add Ceftriaxone (1-0-1, IV, 5 Days), remove old medicine row → Save Medicines |
+| 11:05 | Round form | RoundType=Consultant, full plan revision → Submit |
+| 11:08 | `/PAMS/AdmissionLabOrder/Add` | Order CBC, Lipid → "Order & Bill" |
 | 11:10 | `/PAMS/Consultations` | If specialist needed → request Cardiology |
 
 ---
@@ -884,9 +1135,10 @@ Patient walks in → Reception → /PAMS/RegisterPatient
 | Time | Page | Action |
 |------|------|--------|
 | 06:00 | `/PAMS/AdmissionVitals` | Q4h routine vital entry — BP/HR/RR/Temp/SpO2 |
-| 08:00 | `/PAMS/ActiveAdmission` | "Inpatient Medications" card |
-| 08:02 | Medicine row → "Given" | Modal: actual dose + route → submit → log entry |
-| 08:05 | Next medicine (vomiting patient) → "Skip" | Modal: skip reason → submit |
+| 08:00 | `/PAMS/MedicineAdministration` | Ward picker → "3A" pill click — Ward 3A-এর সব patient + doctor's medicines একসাথে |
+| 08:02 | Patient row → Medicine → "Given" | Direct submit (no modal) — dose auto-fills from prescription; "1 given" badge appear |
+| 08:05 | Next patient (vomiting) → Medicine → "Skip" | Modal: skip reason ("Patient vomited") → Save → "1 skipped" badge |
+| 08:20 | Ward picker → "3B" pill | Next ward — same workflow, no page navigation needed |
 | 10:00 | `/PAMS/AdmissionVitals` | Next Q4h round |
 | 14:00 | `/PAMS/AdmissionVitals` | Random PRN — patient unstable, extra reading |
 
