@@ -17,6 +17,44 @@
 
 ---
 
+## 👥 Multi-role Handoff — কে কোন page-এ কাজ করে (★ design rationale)
+
+EMERG-এর প্রতিটা stage **আলাদা role-এর কাজ**। কেউ এক page-এ বসে পুরো journey চালায় না — তাই system **auto-redirect করে না**। প্রতিটা role তার নিজের page-এ login করে, top picker queue থেকে রোগী select করে, কাজ শেষ করে log-out / অন্য রোগীতে যায়।
+
+| Stage / Page | কে handle করে (Role) | Queue-তে যে status খোঁজে | Handoff signal |
+|---|---|---|---|
+| **PatientArrival** | Reception clerk | (new arrivals create হয় এখানে) | Arrival row create → Triage queue-তে চলে যায় |
+| **TriageAssessment** | Triage nurse | Status = "Awaiting Triage" | ESI assigned → Bay queue-তে চলে যায় |
+| **BayAssignment** | Bay coordinator / charge nurse | Status = "Triaged, awaiting bay" | Bay set → Treatment queue-তে চলে যায় |
+| **InitialTreatment** | Emergency doctor | Treatment badge = "Pending" | Treatment save → Invoice queue-তে চলে যায় (Doctor "Open Invoice" button click করেন if needed) |
+| **EmergencyInvoice** | Billing officer | Invoice status = Draft + Due > 0 | Invoice paid → Disposition page-এ doctor কে signal |
+| **EdDisposition** | Emergency doctor | Status = "In Treatment" + invoice = Paid | Decision recorded → handoff to PAMS / Discharge / Transfer |
+| **EmergencyAdmissions (PAMS)** | Admission desk | Disposition decision = AdmitWard / AdmitICU | Accept → PAMS admission flow শুরু |
+
+### কেন auto-redirect বন্ধ?
+
+1. **Role boundary respect করতে** — Reception clerk-এর login-এ Triage Assessment menu দেখাবে না (RBAC permission control)। তাই auto-redirect করলে অন্য role-এর page-এ গিয়ে error/permission denial হবে। প্রতিটা role-কে তার নিজের menu থেকে শুরু করতে দিন।
+2. **Multi-patient parallelism** — Triage nurse এক রোগী triage করে সাথে সাথে অন্য রোগীতে যাবে। Auto-redirect করলে nurse forced হয়ে অন্য screen-এ চলে যেত — workflow break হতো।
+3. **Done/Pending badge handoff** — প্রতিটা page-এর top queue-তে badge দেখে next role বুঝতে পারে "এই রোগীটা আমার কাজের জন্য ready"। Manual + visual handoff, system-driven push না।
+
+### ESI-1 exception (★)
+
+**ESI-1 / Resus tier** = life-threatening case। এখানে seconds matter। তাই এই tier-এ system auto-jump করে:
+
+- **PatientArrival → BayAssignment** (resus flag on) — Reception clerk register করার সাথে সাথে patient direct bay-তে চলে যায়, Triage step skip
+- **TriageAssessment ESI-1 → BayAssignment** (যদি triage-এ গিয়ে ESI-1 detect হয়)
+- **BayAssignment (resus) → CodeBlue** — Bay assign হলে Code Blue activation page auto-open
+- **Reassessment ESI-1 escalation → CodeBlue** (deterioration detect হলে)
+- **CodeBlue → EdDisposition** — Code Blue চলার সময় doctor disposition নেয়
+
+অন্য সব ESI (2-5) তে **কোনো auto-redirect নেই**। Save করলে save toast আসে; "Next Action" link দেখায় queue-তে রোগী যায়; পরের role তার menu-এ login করে নিজে handle করে।
+
+### Demo-তে কীভাবে দেখাবেন
+
+প্রতি Act-এর শুরুতে বলবেন: *"এখন আমি **[role name]** হিসেবে login করছি। আমার menu-তে শুধু এই page। আমি top queue-এ দেখি কাকে handle করতে হবে — Done badge যেগুলো সেগুলো বাদ, Pending গুলো আমার কাজ।"*
+
+---
+
 ## ⏱️ Timeline (এক নজরে)
 
 | Phase | কী হবে | URL | সময় |
@@ -189,13 +227,26 @@ Modal automatically খোলা। Page-এর উপরের অংশে **B
 
 ## Act 4 — Initial Treatment + Item Use (3 min — demo এর highlight)
 
-**Open করুন:** `/EMERG/InitialTreatment?arrivalId=...`
+**Open করুন:** Sidebar menu → **EMERG → Initial Treatment** (or URL `/EMERG/InitialTreatment`)
 
-(Emergency Patient page থেকে "Initial Treatment" link click করতে পারেন, অথবা URL সরাসরি দিতে পারেন)
+> **Workflow rule:** EMERG-এর প্রতিটা page-এর design এখন **two-face** — উপরে today's arrival queue (picker), নিচে selected arrival-এর form। কোনো page সাধারণত auto-redirect করবে না; user নিজে অন্য menu-তে যাবে। **শুধু ESI-1 (resuscitation) cases-এ auto-redirect** থাকে — life-threatening tier-কে fast-track করতে।
 
-**Page layout client-কে দেখান:** দুটো column — বাম দিকে treatment note, ডান দিকে item usage।
+### Act 4A — Pick from the Today's Arrivals queue (উপরের half)
 
-### Act 4A — Treatment Note
+Page open হলে **উপরে "Today's Arrivals" table** দেখাবেন:
+- কলাম: Arrival #, Patient, ESI badge, Chief Complaint, Status, **Treatment badge (Done / Pending)**, Arrived time।
+- Selected row highlighted (yellow); Treatment Done রোগী-গুলো green "Done" badge পায়।
+
+**Client-কে বলবেন:**
+> *"Doctor সারাদিনে অনেক arrival handle করে। এই top table-এ যারা ইতিমধ্যে treat হয়ে গেছে তারা green Done badge পায়, বাকিরা Pending। Doctor এক page-এ বসেই queue দেখতে পারে, কাকে শেষ করেছে আর কাকে এখনো খুলেনি — কোনো dashboard-এ ঘোরাঘুরি লাগে না।"*
+
+**"Open" button click করুন** যে arrival-এর treatment করবেন — নিচে form load হবে; URL এ `?arrivalId=...` যোগ হবে।
+
+### Act 4B — Treatment form (নিচের half)
+
+দুটো column — বাম দিকে treatment note, ডান দিকে item usage।
+
+#### Treatment Note
 
 **বাম column-এ fill করুন:**
 | Field | Value |
@@ -206,9 +257,9 @@ Modal automatically খোলা। Page-এর উপরের অংশে **B
 | Observations | `Vitals improving after fluid. SpO2 up to 97 on O2.` |
 | Procedures Performed | `IV cannulation, wound dressing, oxygen therapy` |
 
-**Save Note** click — toast: "Note saved"
+**Save Note** click — toast: "Note saved" (Doctor একই page-এ থাকেন; কোনো auto-jump হবে না)।
 
-### Act 4B — Item Usage (★ key moment)
+#### Item Usage (★ key moment)
 
 **ডান column-এ "Use Store Item" form:**
 
@@ -243,7 +294,7 @@ Modal automatically খোলা। Page-এর উপরের অংশে **B
 > *2. Draft invoice-এ line add হলো — price master থেকে locked*
 > *3. পরে item price বদলালেও পুরনো usage-এ পুরানো price থাকবে*
 >
-> *Doctor-কে কোথাও billing চাপতে হবে না — যা use করছে সেটাই auto-bill হচ্ছে।"*
+> *Doctor-কে কোথাও billing চাপতে হবে না — যা use করছে সেটাই auto-bill হচ্ছে। এবং সব কাজ শেষ হলে Doctor নিজে "Open Invoice" বা sidebar menu থেকে next step-এ যাবে — system জোর করে redirect করে না।"*
 
 ---
 
@@ -503,7 +554,7 @@ Karim Hossain-এর row খুঁজে নিন।
 → wrong arrivalId হলে Patient Arrival page থেকে আবার "Open Triage" link click করুন
 
 ### "Auto-redirect হচ্ছে না"
-→ Browser back button চেপে অন্য screen-এ যান না — direct URL দিন (`/EMERG/InitialTreatment?arrivalId=...`)
+→ এটা **expected** — ESI-1 ছাড়া কোনো page auto-redirect করে না। উপরের "Today's Arrivals" picker থেকে arrival select করুন, অথবা sidebar menu থেকে next page-এ যান।
 
 ---
 
