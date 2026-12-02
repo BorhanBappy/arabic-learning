@@ -99,7 +99,12 @@ function buildIndex() {
     });
   }
 
-  index.sort((a, b) => a.module.localeCompare(b.module) || a.title.localeCompare(b.title));
+  const BY_PATH = new Set(['quran', 'dua']);
+  index.sort(
+    (a, b) =>
+      a.module.localeCompare(b.module) ||
+      (BY_PATH.has(a.module) ? a.path.localeCompare(b.path) : a.title.localeCompare(b.title))
+  );
   fs.mkdirSync(path.dirname(INDEX_FILE), { recursive: true });
   fs.writeFileSync(INDEX_FILE, JSON.stringify(index, null, 2), 'utf8');
   console.log(`[copy-docs] Indexed ${index.length} markdown file(s) from ${DOCS_DIR}`);

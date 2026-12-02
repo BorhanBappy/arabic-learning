@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ChevronDown, ChevronRight, FileText, Search } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileText, Languages, Search } from 'lucide-react';
 import type { DocEntry } from '@/lib/types';
 import { groupByModule } from '@/lib/docs';
 
@@ -47,6 +47,17 @@ export default function Sidebar({ entries, activeSlug, onNavigate }: Props) {
         <div className="mt-2 text-xs text-slate-500">
           {filtered.length} / {entries.length} files
         </div>
+      </div>
+
+      <div className="border-b border-slate-200 p-2 dark:border-slate-800">
+        <Link
+          href="/arabic"
+          onClick={onNavigate}
+          className="flex items-center gap-2 rounded px-2 py-1.5 text-sm font-semibold text-brand-700 hover:bg-brand-50 dark:text-brand-100 dark:hover:bg-slate-800"
+        >
+          <Languages className="h-4 w-4" />
+          আরবি হরফ ও মাখরাজ
+        </Link>
       </div>
 
       <nav className="flex-1 overflow-y-auto p-2 text-sm">

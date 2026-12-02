@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { FileText, Folder } from 'lucide-react';
+import { FileText, Folder, Languages } from 'lucide-react';
 import Shell from '@/components/Shell';
 import type { DocEntry } from '@/lib/types';
 import { groupByModule, loadIndex } from '@/lib/docs';
@@ -45,6 +45,19 @@ export default function HomePage() {
             </p>
           </div>
         )}
+
+        <Link
+          href="/arabic"
+          className="flex items-center gap-3 rounded-lg border border-brand-500/40 bg-brand-50 p-4 hover:bg-brand-100 dark:bg-slate-900 dark:hover:bg-slate-800"
+        >
+          <Languages className="h-6 w-6 text-brand-600" />
+          <span>
+            <span className="block font-semibold">আরবি হরফ ও মাখরাজ</span>
+            <span className="block text-sm text-slate-600 dark:text-slate-400">
+              প্রতিটি হরফে ট্যাপ করে আওয়াজ, মাখরাজের ছবি ও উচ্চারণের নিয়ম দেখুন
+            </span>
+          </span>
+        </Link>
 
         <div className="grid gap-4 sm:grid-cols-2">
           {moduleNames.map(mod => (

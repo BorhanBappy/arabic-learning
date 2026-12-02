@@ -1,6 +1,13 @@
 import './globals.css';
 import 'highlight.js/styles/github-dark.css';
 import type { Metadata, Viewport } from 'next';
+import { Amiri } from 'next/font/google';
+
+const amiri = Amiri({
+  subsets: ['arabic'],
+  weight: ['400', '700'],
+  variable: '--font-arabic',
+});
 
 export const metadata: Metadata = {
   title: 'HMS Docs',
@@ -16,7 +23,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="h-full">
+    <html lang="en" className={`h-full ${amiri.variable}`}>
       <body className="h-full bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100">
         {children}
       </body>

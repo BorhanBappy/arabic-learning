@@ -5,6 +5,8 @@ import { notFound } from 'next/navigation';
 import { ChevronLeft } from 'lucide-react';
 import Shell from '@/components/Shell';
 import MarkdownView from '@/components/MarkdownView';
+import AyahList from '@/components/AyahList';
+import { AYAH_MODULES, parseAyahDoc } from '@/lib/parseAyah';
 import type { DocEntry } from '@/lib/types';
 
 function readIndex(): DocEntry[] {
@@ -26,6 +28,8 @@ export default function DocPage({ params }: { params: { slug: string } }) {
   const docPath = path.join(process.cwd(), 'public', 'docs', entry.path);
   if (!fs.existsSync(docPath)) notFound();
   const content = fs.readFileSync(docPath, 'utf8');
+  const isAyahDoc = AYAH_MODULES.includes(entry.module);
+  const ayahDoc = isAyahDoc ? parseAyahDoc(content) : null;
 
   return (
     <Shell entries={entries} activeSlug={entry.slug}>
@@ -42,7 +46,18 @@ export default function DocPage({ params }: { params: { slug: string } }) {
           <h1 className="text-2xl sm:text-3xl font-bold leading-tight">{entry.title}</h1>
           <div className="text-xs text-slate-500 break-all">{entry.path}</div>
         </header>
-        <MarkdownView content={content} />
+        {ayahDoc ? (
+          <>
+            {ayahDoc.arabicTitle && (
+              <p dir="rtl" lang="ar" className="text-center font-arabic text-3xl">
+                {ayahDoc.arabicTitle}
+              </p>
+            )}
+            <AyahList ayahs={ayahDoc.ayahs} />
+          </>
+        ) : (
+          <MarkdownView content={content} />
+        )}
       </div>
     </Shell>
   );
