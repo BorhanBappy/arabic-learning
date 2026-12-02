@@ -1,6 +1,6 @@
-# HMS Docs Viewer
+# আরবি শিক্ষা (Arabic Learning)
 
-Mobile-friendly Next.js viewer for HMS markdown documentation. Drop any `.md` file under `docs/` and it shows up automatically &mdash; delete it and it disappears.
+Mobile-friendly Next.js site for learning Arabic letters, makhraj, dua and surahs. Drop any `.md` file under `docs/` and it shows up automatically &mdash; delete it and it disappears.
 
 ## Quick start
 
@@ -17,40 +17,21 @@ Anything you put under the `docs/` folder is indexed at build time:
 
 ```
 docs/
-  PAMS/
-    overview.md
-    flow.md
-  EMERG/
-    triage.md
+  dua/
+    namaz-1-sana.md
+  quran/
+    00-fatiha.md
   README.md
 ```
 
 - Restart `npm run dev` (or run `node scripts/copy-docs.mjs`) after adding files.
 - The first-level folder name becomes the module/section heading on the home page.
 
-## Build for static deploy
+## Deploy (Vercel)
 
-```bash
-npm run build
-```
+Import the repo in Vercel. Environment variables:
 
-This produces a static site in `out/` ready for GitHub Pages, Netlify, Vercel, or any static host.
+- `VOICE_ADMIN_PASSWORD`: password to upload/delete shared letter voices
+- `BLOB_READ_WRITE_TOKEN`: added automatically when a Vercel Blob store is created
 
-### GitHub Pages
-
-If you deploy to `https://<user>.github.io/<repo>/`, set the base path:
-
-```bash
-NEXT_PUBLIC_BASE_PATH=/<repo> npm run build
-```
-
-## Features
-
-- Mobile-first responsive layout with a slide-in sidebar
-- Live search across titles, paths, and excerpts
-- Dark / light theme (auto-detects system preference)
-- Bangla (Bengali) text rendering support
-- Syntax-highlighted code blocks
-- Auto-generated table of contents grouped by module
-- GitHub-flavored markdown: tables, task lists, strikethrough
-- 100% static output &mdash; no server needed
+The site needs a server (API route), so GitHub Pages static export is not supported.

@@ -26,10 +26,9 @@ export default function HomePage() {
     <Shell entries={entries}>
       <div className="space-y-6">
         <header className="space-y-2">
-          <h1 className="text-2xl sm:text-3xl font-bold">HMS Documentation</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold">আরবি শিক্ষা</h1>
           <p className="text-slate-600 dark:text-slate-400">
-            Mobile-friendly viewer for HMS markdown docs. Drop any <code className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-sm">.md</code> file
-            into the <code className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-sm">docs/</code> folder &mdash; it appears here automatically.
+            হরফ ও মাখরাজ, দোয়া এবং সূরা শিখুন। বাঁ পাশের মেনু থেকে বেছে নিন।
           </p>
         </header>
 

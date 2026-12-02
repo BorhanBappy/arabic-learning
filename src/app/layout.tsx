@@ -10,8 +10,8 @@ const amiri = Amiri({
 });
 
 export const metadata: Metadata = {
-  title: 'HMS Docs',
-  description: 'Mobile-friendly viewer for HMS markdown documentation',
+  title: 'আরবি শিক্ষা',
+  description: 'আরবি হরফ, মাখরাজ, দোয়া ও সূরা শেখার সাইট',
 };
 
 export const viewport: Viewport = {

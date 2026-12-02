@@ -17,7 +17,7 @@ export default function Shell({ entries, activeSlug, children }: Props) {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
 
   useEffect(() => {
-    const saved = (localStorage.getItem('hms-theme') as 'light' | 'dark' | null);
+    const saved = (localStorage.getItem('arabic-theme') as 'light' | 'dark' | null);
     const prefers = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     const initial = saved || prefers;
     setTheme(initial);
@@ -28,7 +28,7 @@ export default function Shell({ entries, activeSlug, children }: Props) {
     const next = theme === 'dark' ? 'light' : 'dark';
     setTheme(next);
     document.documentElement.classList.toggle('dark', next === 'dark');
-    localStorage.setItem('hms-theme', next);
+    localStorage.setItem('arabic-theme', next);
   };
 
   // Close mobile sidebar on Escape
@@ -51,8 +51,8 @@ export default function Shell({ entries, activeSlug, children }: Props) {
         </button>
         <Link href="/" className="flex items-center gap-2 font-bold text-brand-700 dark:text-brand-500">
           <BookOpen className="h-5 w-5" />
-          <span className="hidden sm:inline">HMS Docs</span>
-          <span className="sm:hidden">HMS</span>
+          <span className="hidden sm:inline">আরবি শিক্ষা</span>
+          <span className="sm:hidden">আরবি</span>
         </Link>
         <div className="ml-auto flex items-center gap-1">
           <button
