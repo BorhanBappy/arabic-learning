@@ -1,8 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Volume2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CloudUpload, Download, Mic, Square, Trash2, Upload, Volume2, X } from 'lucide-react';
 import MakhrajDiagram from '@/components/MakhrajDiagram';
+import { deleteClip, extFor, getClip, listClipKeys, putClip } from '@/lib/customAudio';
 import { AREA_LABEL, LETTERS, ZONES, zoneById, type Letter, type Zone } from '@/lib/arabicLetters';
 
 export type AssetMap = {
@@ -70,11 +71,149 @@ export default function LetterGrid({ assets }: { assets: AssetMap }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [close]);
 
-  // আওয়াজ: ফাইল থাকলে ফাইল, না থাকলে ব্রাউজারের আরবি ভয়েস
+  // নিজের ভয়েস (IndexedDB)
+  const [custom, setCustom] = useState<Set<string>>(new Set());
+  const [recKey, setRecKey] = useState<string | null>(null);
+  const recRef = useRef<MediaRecorder | null>(null);
+
+  // সবার জন্য সেভ করা ভয়েস (সার্ভারে)
+  const [shared, setShared] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    listClipKeys().then(k => setCustom(new Set(k.map(String)))).catch(() => {});
+    fetch(`${basePath}/api/voice/`, { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : {}))
+      .then(setShared)
+      .catch(() => {});
+  }, []);
+
+  const askPassword = () => {
+    let pw = sessionStorage.getItem('voicePw');
+    if (!pw) {
+      pw = window.prompt('পাসওয়ার্ড দিন') || '';
+      if (pw) sessionStorage.setItem('voicePw', pw);
+    }
+    return pw;
+  };
+
+  const shareClip = useCallback(async (key: string) => {
+    const blob = await getClip(key);
+    const password = askPassword();
+    if (!blob || !password) return;
+    setBusy(true);
+    setMsg('');
+    try {
+      const fd = new FormData();
+      fd.set('key', key);
+      fd.set('password', password);
+      fd.set('file', blob, key);
+      const r = await fetch(`${basePath}/api/voice/`, { method: 'POST', body: fd });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        if (r.status === 401) sessionStorage.removeItem('voicePw');
+        setMsg(j.error || 'আপলোড হয়নি।');
+      } else {
+        setShared(s => ({ ...s, [key]: j.url }));
+        setMsg('সবার জন্য সেভ হয়েছে।');
+      }
+    } catch {
+      setMsg('নেটওয়ার্ক সমস্যা, আপলোড হয়নি।');
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const unshareClip = useCallback(async (key: string) => {
+    const password = askPassword();
+    if (!password) return;
+    setBusy(true);
+    setMsg('');
+    try {
+      const r = await fetch(`${basePath}/api/voice/`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key, password }),
+      });
+      if (!r.ok) {
+        if (r.status === 401) sessionStorage.removeItem('voicePw');
+        setMsg((await r.json().catch(() => ({}))).error || 'মোছা হয়নি।');
+      } else {
+        setShared(s => { const n = { ...s }; delete n[key]; return n; });
+        setMsg('সার্ভার থেকে মুছে গেছে।');
+      }
+    } catch {
+      setMsg('নেটওয়ার্ক সমস্যা।');
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const saveClip = useCallback(async (key: string, blob: Blob) => {
+    await putClip(key, blob);
+    setCustom(s => new Set(s).add(key));
+  }, []);
+
+  const removeClip = useCallback(async (key: string) => {
+    await deleteClip(key);
+    setCustom(s => { const n = new Set(s); n.delete(key); return n; });
+  }, []);
+
+  const startRec = useCallback(async (key: string) => {
+    setMsg('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+      rec.onstop = () => {
+        stream.getTracks().forEach(t => t.stop());
+        setRecKey(null);
+        saveClip(key, new Blob(chunks, { type: rec.mimeType })).catch(() => setMsg('সেভ করা যায়নি।'));
+      };
+      recRef.current = rec;
+      rec.start();
+      setRecKey(key);
+    } catch {
+      setMsg('মাইক্রোফোন চালু করা যায়নি। ব্রাউজারে মাইক্রোফোনের অনুমতি দিন (https বা localhost লাগে)।');
+    }
+  }, [saveClip]);
+
+  const stopRec = useCallback(() => recRef.current?.stop(), []);
+
+  const downloadClip = useCallback(async (key: string) => {
+    const blob = await getClip(key);
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${key}.${extFor(blob)}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, []);
+
+  // আওয়াজ: এই ডিভাইসের ভয়েস, সবার ভয়েস, ফাইল, না থাকলে ব্রাউজারের আরবি ভয়েস
   const play = useCallback(
-    (key: string, speakText: string) => {
+    async (key: string, speakText: string) => {
       stopAll();
       setMsg('');
+      if (custom.has(key)) {
+        const blob = await getClip(key).catch(() => undefined);
+        if (blob) {
+          const url = URL.createObjectURL(blob);
+          const a = new Audio(url);
+          audioRef.current = a;
+          a.onended = () => URL.revokeObjectURL(url);
+          a.play().catch(() => setMsg('অডিও চালানো যায়নি।'));
+          return;
+        }
+      }
+      if (shared[key]) {
+        const a = new Audio(shared[key]);
+        audioRef.current = a;
+        a.play().catch(() => setMsg('অডিও চালানো যায়নি।'));
+        return;
+      }
       const file = assets.audio[key];
       if (file) {
         const a = new Audio(`${basePath}/audio/letters/${encodeURIComponent(file)}`);
@@ -109,7 +248,7 @@ export default function LetterGrid({ assets }: { assets: AssetMap }) {
         speak();
       }
     },
-    [assets.audio, stopAll]
+    [assets.audio, custom, shared, stopAll]
   );
 
   const imgFor = (l: Letter) => assets.images[l.id] ?? assets.images[l.zone];
@@ -194,6 +333,62 @@ export default function LetterGrid({ assets }: { assets: AssetMap }) {
                 </button>
               </div>
               {msg && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">{msg}</p>}
+
+              <details className="mt-3 rounded-lg border border-slate-200 p-2 text-left text-sm dark:border-slate-700">
+                <summary className="cursor-pointer font-semibold text-brand-600">আমার ভয়েস (রেকর্ড / আপলোড)</summary>
+                <p className="mt-1 text-xs text-slate-500">
+                  রেকর্ড আগে এই ডিভাইসে থাকে, শুনে টেস্ট করুন। ঠিক হলে "সবার জন্য সেভ" চাপলে সবাই শুনতে পাবে (পাসওয়ার্ড লাগবে)।
+                </p>
+                {([
+                  { key: letter.id, label: 'আওয়াজ' },
+                  { key: `${letter.id}-name`, label: 'নাম' },
+                ]).map(slot => {
+                  const has = custom.has(slot.key);
+                  const rec = recKey === slot.key;
+                  const btn = 'inline-flex items-center gap-1 rounded-md border border-slate-300 px-2 py-1 text-xs hover:bg-brand-50 dark:border-slate-600 dark:hover:bg-slate-800';
+                  return (
+                    <div key={slot.key} className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <span className="w-14 font-medium">{slot.label}</span>
+                      {rec ? (
+                        <button onClick={stopRec} className={`${btn} border-red-500 text-red-600`}>
+                          <Square className="h-3 w-3" /> থামান
+                        </button>
+                      ) : (
+                        <button onClick={() => startRec(slot.key)} disabled={recKey !== null} className={btn}>
+                          <Mic className="h-3 w-3" /> রেকর্ড
+                        </button>
+                      )}
+                      <label className={`${btn} cursor-pointer`}>
+                        <Upload className="h-3 w-3" /> আপলোড
+                        <input
+                          type="file"
+                          accept="audio/*"
+                          className="hidden"
+                          onChange={e => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (f) saveClip(slot.key, f).catch(() => setMsg('সেভ করা যায়নি।'));
+                          }}
+                        />
+                      </label>
+                      {has && (
+                        <>
+                          <button onClick={() => play(slot.key, '')} className={btn}><Volume2 className="h-3 w-3" /> শুনুন</button>
+                          <button onClick={() => shareClip(slot.key)} disabled={busy} className={btn}><CloudUpload className="h-3 w-3" /> সবার জন্য সেভ</button>
+                          <button onClick={() => downloadClip(slot.key)} className={btn}><Download className="h-3 w-3" /> ডাউনলোড</button>
+                          <button onClick={() => removeClip(slot.key)} className={btn}><Trash2 className="h-3 w-3" /> মুছুন</button>
+                        </>
+                      )}
+                      {shared[slot.key] && (
+                        <>
+                          <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-xs text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-200">সবার জন্য সেভ আছে</span>
+                          <button onClick={() => unshareClip(slot.key)} disabled={busy} className={btn}><Trash2 className="h-3 w-3" /> সার্ভার থেকে মুছুন</button>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </details>
             </div>
 
             <div className="mt-4">
