@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Menu, X, BookOpen, Moon, Sun } from 'lucide-react';
+import { Menu, X, BookOpen, Moon, Sun, ShieldCheck } from 'lucide-react';
 import Sidebar from './Sidebar';
 import type { DocEntry } from '@/lib/types';
 
@@ -55,6 +55,14 @@ export default function Shell({ entries, activeSlug, children }: Props) {
           <span className="sm:hidden">আরবি</span>
         </Link>
         <div className="ml-auto flex items-center gap-1">
+          <Link
+            href="/admin/"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-md hover:bg-slate-100 dark:hover:bg-slate-800"
+            aria-label="অ্যাডমিন"
+            title="অ্যাডমিন"
+          >
+            <ShieldCheck className="h-5 w-5" />
+          </Link>
           <button
             onClick={toggleTheme}
             className="inline-flex h-9 w-9 items-center justify-center rounded-md hover:bg-slate-100 dark:hover:bg-slate-800"

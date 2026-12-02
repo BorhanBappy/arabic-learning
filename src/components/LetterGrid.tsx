@@ -88,19 +88,14 @@ export default function LetterGrid({ assets }: { assets: AssetMap }) {
       .catch(() => {});
   }, []);
 
-  const askPassword = () => {
-    let pw = sessionStorage.getItem('voicePw');
-    if (!pw) {
-      pw = window.prompt('পাসওয়ার্ড দিন') || '';
-      if (pw) sessionStorage.setItem('voicePw', pw);
-    }
-    return pw;
-  };
-
-  const shareClip = useCallback(async (key: string) => {
+  const submitClip = useCallback(async (key: string) => {
     const blob = await getClip(key);
-    const password = askPassword();
-    if (!blob || !password) return;
+    if (!blob) return;
+    let password = sessionStorage.getItem('submitPw');
+    if (!password) {
+      password = window.prompt('জমা দেওয়ার পাসওয়ার্ড দিন') || '';
+      if (!password) return;
+    }
     setBusy(true);
     setMsg('');
     try {
@@ -108,42 +103,13 @@ export default function LetterGrid({ assets }: { assets: AssetMap }) {
       fd.set('key', key);
       fd.set('password', password);
       fd.set('file', blob, key);
-      const r = await fetch(`${basePath}/api/voice/`, { method: 'POST', body: fd });
+      const r = await fetch(`${basePath}/api/submissions/`, { method: 'POST', body: fd });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) {
-        if (r.status === 401) sessionStorage.removeItem('voicePw');
-        setMsg(j.error || 'আপলোড হয়নি।');
-      } else {
-        setShared(s => ({ ...s, [key]: j.url }));
-        setMsg('সবার জন্য সেভ হয়েছে।');
-      }
+      if (r.ok) sessionStorage.setItem('submitPw', password);
+      else if (r.status === 401) sessionStorage.removeItem('submitPw');
+      setMsg(r.ok ? 'জমা হয়েছে। অ্যাডমিন দেখে সেভ করবেন, ধন্যবাদ।' : j.error || 'জমা হয়নি।');
     } catch {
-      setMsg('নেটওয়ার্ক সমস্যা, আপলোড হয়নি।');
-    } finally {
-      setBusy(false);
-    }
-  }, []);
-
-  const unshareClip = useCallback(async (key: string) => {
-    const password = askPassword();
-    if (!password) return;
-    setBusy(true);
-    setMsg('');
-    try {
-      const r = await fetch(`${basePath}/api/voice/`, {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key, password }),
-      });
-      if (!r.ok) {
-        if (r.status === 401) sessionStorage.removeItem('voicePw');
-        setMsg((await r.json().catch(() => ({}))).error || 'মোছা হয়নি।');
-      } else {
-        setShared(s => { const n = { ...s }; delete n[key]; return n; });
-        setMsg('সার্ভার থেকে মুছে গেছে।');
-      }
-    } catch {
-      setMsg('নেটওয়ার্ক সমস্যা।');
+      setMsg('নেটওয়ার্ক সমস্যা, জমা হয়নি।');
     } finally {
       setBusy(false);
     }
@@ -337,7 +303,7 @@ export default function LetterGrid({ assets }: { assets: AssetMap }) {
               <details className="mt-3 rounded-lg border border-slate-200 p-2 text-left text-sm dark:border-slate-700">
                 <summary className="cursor-pointer font-semibold text-brand-600">আমার ভয়েস (রেকর্ড / আপলোড)</summary>
                 <p className="mt-1 text-xs text-slate-500">
-                  রেকর্ড আগে এই ডিভাইসে থাকে, শুনে টেস্ট করুন। ঠিক হলে "সবার জন্য সেভ" চাপলে সবাই শুনতে পাবে (পাসওয়ার্ড লাগবে)।
+                  রেকর্ড আগে এই ডিভাইসে থাকে, শুনে টেস্ট করুন। ঠিক হলে "জমা দিন" চাপুন। অ্যাডমিন শুনে যেটা ঠিক মনে করবেন সেটা সবার জন্য সেভ হবে।
                 </p>
                 {([
                   { key: letter.id, label: 'আওয়াজ' },
@@ -374,15 +340,9 @@ export default function LetterGrid({ assets }: { assets: AssetMap }) {
                       {has && (
                         <>
                           <button onClick={() => play(slot.key, '')} className={btn}><Volume2 className="h-3 w-3" /> শুনুন</button>
-                          <button onClick={() => shareClip(slot.key)} disabled={busy} className={btn}><CloudUpload className="h-3 w-3" /> সবার জন্য সেভ</button>
+                          <button onClick={() => submitClip(slot.key)} disabled={busy} className={btn}><CloudUpload className="h-3 w-3" /> জমা দিন</button>
                           <button onClick={() => downloadClip(slot.key)} className={btn}><Download className="h-3 w-3" /> ডাউনলোড</button>
                           <button onClick={() => removeClip(slot.key)} className={btn}><Trash2 className="h-3 w-3" /> মুছুন</button>
-                        </>
-                      )}
-                      {shared[slot.key] && (
-                        <>
-                          <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-xs text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-200">সবার জন্য সেভ আছে</span>
-                          <button onClick={() => unshareClip(slot.key)} disabled={busy} className={btn}><Trash2 className="h-3 w-3" /> সার্ভার থেকে মুছুন</button>
                         </>
                       )}
                     </div>
